@@ -36,6 +36,11 @@ enum PreviewRenderer {
             twoModel.settingsPane = .networks
             render(SettingsView().environmentObject(twoModel), appearance: appearance,
                    to: dir.appendingPathComponent("settings-networks-two-\(name).png"))
+            // Networks when Wi-Fi is joined but has no router.
+            let noRouterModel = AppModel(preview: .noRouter)
+            noRouterModel.settingsPane = .networks
+            render(SettingsView().environmentObject(noRouterModel), appearance: appearance,
+                   to: dir.appendingPathComponent("settings-networks-norouter-\(name).png"))
             // VPN list with a WireGuard tunnel that only carries the office network.
             let partialModel = AppModel(preview: .partial)
             partialModel.settingsPane = .vpn
@@ -257,6 +262,14 @@ enum QualityPreview {
         let blocked = model(.blocked)
         blocked.quality.previewRouter([4, 4.2, 3.8, 4.1])
         out.append(("monitor-blocked", { view(blocked, tab: .monitor) }))
+
+        // Nothing to measure: the real reason instead of "No network".
+        let noHelper = model(.setup)
+        out.append(("monitor-nohelper", { view(noHelper, tab: .monitor) }))
+        let noRouter = model(.noRouter)
+        out.append(("monitor-norouter", { view(noRouter, tab: .monitor) }))
+        let ipv6 = model(.ipv6Only)
+        out.append(("monitor-ipv6only", { view(ipv6, tab: .monitor) }))
         return out
     }
 

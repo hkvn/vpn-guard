@@ -543,7 +543,12 @@ private struct NetworksPage: View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeading(title: "You are on",
                            trailing: links.count > 1 ? "\(links.count) networks · the one in use is first" : nil)
-            if links.isEmpty {
+            if links.isEmpty, let u = model.unusableHere {
+                let w = AppModel.unusableWords(u)
+                HeaderCard(title: w.title, detail: Text(w.text)) {
+                    IconTile(symbol: AppModel.symbol(for: u), tone: nil, size: 42)
+                } trailing: { EmptyView() }
+            } else if links.isEmpty {
                 HeaderCard(title: "No network", detail: Text("Join a network. VPN Guard checks it right away.")) {
                     IconTile(symbol: "wifi.slash", tone: nil, size: 42)
                 } trailing: { EmptyView() }

@@ -341,7 +341,11 @@ struct ProtectionTestSheet: View {
                                 subtitle: "Reinstall it in Settings → Helper & About", checks: [])
             return
         }
-        if let fixed = LeakTest.withoutProbes(reason: s.reason, trustedNames: model.trustedNamesHere) {
+        if var fixed = LeakTest.withoutProbes(reason: s.reason, trustedNames: model.trustedNamesHere) {
+            if s.reason == .noNetwork, let u = model.unusableHere {
+                fixed.title = AppModel.unusableWords(u).title
+                fixed.subtitle = "Try another network, then test again"
+            }
             report = fixed
             return
         }

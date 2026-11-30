@@ -40,6 +40,7 @@ struct QualityMonitorPage: View {
 struct QualityStatusCard: View {
     let context: QualityContext?
     let stats: PingStats?
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var quality: QualityMonitor
 
     var body: some View {
@@ -98,7 +99,8 @@ struct QualityStatusCard: View {
 
     private var words: (String, String, Tone) {
         guard let c = context else {
-            return ("Not on a network", "Connect to Wi-Fi or a cable to measure.", .gray)
+            let gap = model.qualityGap
+            return (gap.title, gap.text, .gray)
         }
         guard let via = c.via else {
             return ("Nothing to measure",

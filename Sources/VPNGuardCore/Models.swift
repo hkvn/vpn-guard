@@ -127,6 +127,32 @@ public struct NetworkLink: Codable, Hashable, Sendable {
     }
 }
 
+/// A card that is connected but has no IPv4 router, so nothing can reach the internet through it:
+/// an IPv4 address without a router (self-assigned, or a cable to a device with no gateway), or only
+/// an IPv6 router. The Mac stays locked; the app only uses it to say what is wrong.
+public struct UnusableLink: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable { case noRouter, ipv6Only }
+    public var interface: String
+    public var displayName: String?
+    public var kind: Kind
+    /// The card's IPv4 address (`noRouter`) or its IPv6 router (`ipv6Only`).
+    public var address: String?
+    /// When the helper first saw the card like this.
+    public var since: Date
+
+    public init(interface: String, displayName: String? = nil, kind: Kind, address: String? = nil, since: Date) {
+        self.interface = interface
+        self.displayName = displayName
+        self.kind = kind
+        self.address = address
+        self.since = since
+    }
+
+    public var label: String { NetworkLink(interface: interface, displayName: displayName, routerIP: "").label }
+    /// 169.254.x.x: macOS gave itself an address because no router answered.
+    public var isSelfAssigned: Bool { kind == .noRouter && (address?.hasPrefix("169.254.") ?? false) }
+}
+
 public enum GuardMode: String, Codable, Sendable {
     /// Normal internet.
     case open
@@ -156,11 +182,15 @@ public struct GuardStatus: Codable, Equatable, Sendable {
     public var wg: WireGuardRuntime?
     /// The card macOS sends internet traffic through (matters when there are several).
     public var primaryInterface: String?
+    /// Cards that are up but have no IPv4 router, seen for at least `UnusableLinks.patience` (nil from
+    /// helpers before 1.3.1).
+    public var unusable: [UnusableLink]?
 
     public init(mode: GuardMode, reason: GuardReason, links: [NetworkLink], config: GuardConfig,
                 firewallError: String?, helperVersion: String, updatedAt: Date, wg: WireGuardRuntime? = nil,
-                primaryInterface: String? = nil) {
+                primaryInterface: String? = nil, unusable: [UnusableLink]? = nil) {
         self.primaryInterface = primaryInterface
+        self.unusable = unusable
         self.mode = mode
         self.reason = reason
         self.links = links

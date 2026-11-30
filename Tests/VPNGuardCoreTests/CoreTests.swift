@@ -67,6 +67,81 @@ final class PolicyTests: XCTestCase {
         XCTAssertEqual(d.reason, .noNetwork)
     }
 
+    /// Paused, then the Wi-Fi went away: locked meanwhile, so the next network cannot send anything before
+    /// the helper checks that the pause belongs to it. The pause itself is kept for the same network.
+    func testNoNetworkLocksEvenWhilePaused() {
+        var c = GuardConfig(enabled: true)
+        c.pausedUntil = now.addingTimeInterval(600)
+        let d = Policy.decide(config: c, links: [], now: now)
+        XCTAssertEqual(d.mode, .locked)
+        XCTAssertEqual(d.reason, .noNetwork)
+        XCTAssertTrue(c.isPaused(at: now))
+        XCTAssertEqual(Policy.decide(config: c, links: [link("bb:bb:bb:bb:bb:bb")], now: now).reason, .paused)
+        c.enabled = false
+        XCTAssertEqual(Policy.decide(config: c, links: [], now: now).mode, .open, "protection off stays off")
+    }
+
+    /// Connected without an IPv4 router: say "no router" or "IPv6 only" instead of "No network".
+    func testUnusableLinksFound() {
+        typealias U = UnusableLinks
+        let v4 = [
+            U.IPv4Service(interface: "en0", addresses: ["169.254.12.7"], router: nil),       // DHCP got no answer
+            U.IPv4Service(interface: "en7", addresses: ["169.254.3.9"], router: nil),        // ... but IPv6 works
+            U.IPv4Service(interface: "en1", addresses: ["192.0.2.5"], router: "192.0.2.1"),  // has a router
+            U.IPv4Service(interface: "bridge100", addresses: ["192.0.2.9"], router: nil),    // a VM bridge
+            U.IPv4Service(interface: "en9", addresses: [], router: nil),                     // no address yet
+        ]
+        let v6 = [
+            U.IPv6Service(interface: "en7", router: "fe80::1%en7"),
+            U.IPv6Service(interface: "en8", router: "fe80::2"),       // IPv6 only
+            U.IPv6Service(interface: "en5", router: nil),             // link-local only: nothing
+            U.IPv6Service(interface: "utun3", router: "fe80::3"),     // a tunnel
+        ]
+        let found = U.find(ipv4: v4, ipv6: v6, links: [NetworkLink(interface: "en1", routerIP: "192.0.2.1")])
+        XCTAssertEqual(found, [
+            U.Found(interface: "en0", kind: .noRouter, address: "169.254.12.7"),
+            U.Found(interface: "en7", kind: .ipv6Only, address: "fe80::1"),
+            U.Found(interface: "en8", kind: .ipv6Only, address: "fe80::2"),
+        ])
+        // A card that has a router (in links) is never "unusable", even with an IPv6 router too.
+        XCTAssertEqual(U.find(ipv4: [], ipv6: [U.IPv6Service(interface: "en1", router: "fe80::1")],
+                              links: [NetworkLink(interface: "en1", routerIP: "192.0.2.1")]), [])
+        let label = UnusableLink(interface: "en0", displayName: "Wi-Fi", kind: .noRouter, address: "169.254.12.7", since: now)
+        XCTAssertEqual(label.label, "Wi-Fi")
+        XCTAssertTrue(label.isSelfAssigned)
+    }
+
+    /// Shown only after 10 s on the same card and kind, so a normal join does not flash it.
+    func testUnusableLinksWaitBeforeShowing() {
+        typealias U = UnusableLinks
+        let a = U.Found(interface: "en0", kind: .ipv6Only, address: "fe80::1")
+        var list = U.track([a], previous: [], now: now, name: { _ in "Wi-Fi" })
+        XCTAssertEqual(list.first?.since, now)
+        XCTAssertEqual(list.first?.displayName, "Wi-Fi")
+        XCTAssertEqual(U.visible(list, now: now.addingTimeInterval(9)), [])
+        XCTAssertEqual(U.nextVisible(list, now: now.addingTimeInterval(4)), 6)
+        list = U.track([a], previous: list, now: now.addingTimeInterval(5), name: { _ in "Wi-Fi" })
+        XCTAssertEqual(list.first?.since, now, "same card and kind keeps its time")
+        XCTAssertEqual(U.visible(list, now: now.addingTimeInterval(10)).count, 1)
+        XCTAssertNil(U.nextVisible(list, now: now.addingTimeInterval(10)))
+        var b = a
+        b.kind = .noRouter
+        list = U.track([b], previous: list, now: now.addingTimeInterval(12), name: { _ in nil })
+        XCTAssertEqual(list.first?.since, now.addingTimeInterval(12), "another kind starts again")
+    }
+
+    /// An older helper sends no `unusable`: the app still reads its status.
+    func testStatusWithoutUnusableDecodes() throws {
+        let old = GuardStatus(mode: .locked, reason: .noNetwork, links: [], config: GuardConfig(enabled: true),
+                              firewallError: nil, helperVersion: "1.3.0", updatedAt: now)
+        let data = try JSONEncoder().encode(old)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("unusable"))
+        XCTAssertNil(try JSONDecoder().decode(GuardStatus.self, from: data).unusable)
+        var new = old
+        new.unusable = [UnusableLink(interface: "en0", kind: .ipv6Only, address: "fe80::1", since: now)]
+        XCTAssertEqual(try JSONDecoder().decode(GuardStatus.self, from: JSONEncoder().encode(new)).unusable?.first?.kind, .ipv6Only)
+    }
+
     func testUnknownRouterLocks() {
         let d = Policy.decide(config: GuardConfig(enabled: true), links: [link(nil)], now: now)
         XCTAssertEqual(d.mode, .locked)

@@ -8,8 +8,10 @@ public enum Policy {
                               routersUnconfirmed: Bool = false) -> (mode: GuardMode, reason: GuardReason) {
         if !config.enabled { return (.open, .disabled) }
         if routersUnconfirmed { return (.locked, links.isEmpty ? .noNetwork : .resolving) }
-        if config.isPaused(at: now) { return (.open, .paused) }
+        // No network locks even during a pause. The pause is kept (a Wi-Fi blip), but while nothing is
+        // open, the next network cannot send anything before the helper knows if the pause belongs to it.
         if links.isEmpty { return (.locked, .noNetwork) }
+        if config.isPaused(at: now) { return (.open, .paused) }
         let trusted = links.filter { $0.trustedName != nil }
         if trusted.count == links.count { return (.open, .trusted) }
         // Some cards trusted, others not (office Wi-Fi + iPhone USB): the trusted cards work as normal,

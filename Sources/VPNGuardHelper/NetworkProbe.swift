@@ -41,6 +41,26 @@ enum NetworkProbe {
         return byInterface.values.sorted { $0.interface < $1.interface }
     }
 
+    /// Cards that are up but have no IPv4 router (no router, or IPv6 only), from the same configd
+    /// services. Read only to tell the user what is wrong; the lock does not depend on it.
+    static func unusable(store: SCDynamicStore?, links: [NetworkLink]) -> [UnusableLinks.Found] {
+        guard let store else { return [] }
+        func entries(_ pattern: String) -> [[String: Any]] {
+            let keys = SCDynamicStoreCopyKeyList(store, pattern as CFString) as? [String] ?? []
+            return keys.compactMap { SCDynamicStoreCopyValue(store, $0 as CFString) as? [String: Any] }
+        }
+        let v4 = entries("State:/Network/Service/[^/]+/IPv4").compactMap { d -> UnusableLinks.IPv4Service? in
+            guard let name = d["InterfaceName"] as? String else { return nil }
+            return UnusableLinks.IPv4Service(interface: name, addresses: d["Addresses"] as? [String] ?? [],
+                                             router: d["Router"] as? String)
+        }
+        let v6 = entries("State:/Network/Service/[^/]+/IPv6").compactMap { d -> UnusableLinks.IPv6Service? in
+            guard let name = d["InterfaceName"] as? String else { return nil }
+            return UnusableLinks.IPv6Service(interface: name, router: d["Router"] as? String)
+        }
+        return UnusableLinks.find(ipv4: v4, ipv6: v6, links: links)
+    }
+
     /// NAT64 prefixes macOS found on these cards ("64:ff9b::/96"), from State:/Network/Interface/<if>/NAT64.
     static func nat64Prefixes(_ links: [NetworkLink], store: SCDynamicStore?) -> [String] {
         guard let store else { return [] }

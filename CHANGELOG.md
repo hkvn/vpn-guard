@@ -2,6 +2,24 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.3.1 — 2026-11-30
+
+### Changed
+- **VPN Guard says what is really wrong instead of "No network".** Wi‑Fi joined but without a router
+  (a self-assigned address): "Wi‑Fi has no router". A network with only IPv6: "IPv6-only network"
+  (VPN Guard needs IPv4, so it stays blocked). Both show after 10 seconds, with a *Network Settings…*
+  button. Network Quality says "Helper not running" when the helper is not running. The Mac stays
+  locked in all of these.
+
+### Fixed
+- **A Pause no longer opens the internet while there is no network.** If Wi‑Fi dropped during a Pause,
+  the next network could send traffic for a moment before VPN Guard ended the Pause there. Now the Mac
+  stays locked until VPN Guard has checked the network; the Pause goes on if the same network comes back.
+- **No network is not a VPN failure.** With no network, WireGuard is no longer marked "could not connect"
+  after a few minutes, and a macOS VPN that was connecting when the network went away is not counted as
+  a failed try (no false reason, no false line in History → Events).
+- **"Internet blocked" is not sent again after every Wi‑Fi drop** on the same network.
+
 ## 1.3.0 — 2026-11-27
 
 ### Added

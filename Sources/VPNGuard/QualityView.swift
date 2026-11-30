@@ -132,7 +132,7 @@ private struct QualityStatusChip: View {
         if let run = quality.run {
             return ("Testing · \(min(run.doneCount + 1, run.items.count)) of \(run.items.count)", .blue)
         }
-        guard let c = model.qualityContext else { return ("No network", .gray) }
+        guard let c = model.qualityContext else { return (model.qualityGap.badge, .gray) }
         guard c.via != nil else { return ("Blocked", .gray) }
         guard let s = quality.recentStats(), let m = s.median else { return ("Measuring", .gray) }
         let g = QualityGrade.of(s)

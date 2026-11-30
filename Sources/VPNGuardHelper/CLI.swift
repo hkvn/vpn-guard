@@ -175,12 +175,22 @@ enum CLI {
         case .untrusted: headline = "LOCKED: untrusted network, only the VPN can connect"
         case .mixed: headline = "PARTLY LOCKED: trusted networks work as normal, untrusted ones only for the VPN"
         case .resolving: headline = "LOCKED: checking the router"
-        case .noNetwork: headline = "LOCKED: no network"
+        case .noNetwork:
+            headline = s.config.isPaused(at: Date())
+                ? "LOCKED: no network (the pause until \(s.config.pausedUntil.map(timeString) ?? "?") goes on if the same network comes back)"
+                : "LOCKED: no network"
         }
         lines.append(headline)
         for l in s.links {
             let trust = l.trustedName.map { "trusted as \"\($0)\"" } ?? "not trusted"
             lines.append("  \(l.label) (\(l.interface)): router \(l.routerIP) \(l.routerMAC ?? "MAC unknown"), \(trust)")
+        }
+        if s.links.isEmpty {
+            for u in s.unusable ?? [] {
+                let what = u.kind == .noRouter ? "connected, but no router (\(u.address ?? "no address"))"
+                                               : "IPv6 only, no IPv4 router (VPN Guard needs IPv4)"
+                lines.append("  \(u.label) (\(u.interface)): \(what)")
+            }
         }
         if let e = s.firewallError { lines.append("  Firewall problem: \(e)") }
         let servers = s.config.vpnServers.map { server -> String in

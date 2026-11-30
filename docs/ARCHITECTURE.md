@@ -70,8 +70,8 @@ doubt it locks:
 |---|---|---|
 | Protection off | open | `disabled` |
 | Going to sleep, or just woken and the routers not read again yet (`WakeGuard`) | **locked** | `resolving` |
+| No network with a router (also during a pause: it is kept for when the same network comes back) | **locked** | `noNetwork` |
 | Paused, the pause has not ended, and no new router has appeared since it started | open | `paused` |
-| No network with a router | **locked** | `noNetwork` |
 | No trusted network, and a known router that is not trusted | **locked** | `untrusted` |
 | No trusted network, and router hardware addresses not known yet | **locked** | `resolving` |
 | Some networks trusted, others not (e.g. office Wi‑Fi + iPhone USB) | **locked**, trusted cards open | `mixed` |
@@ -129,6 +129,10 @@ block drop in quick all
   `mixed` only when macOS sends traffic through an untrusted card (`GuardStatus.primaryInterface`).
 - While there is no network or a router is still being checked (`noNetwork`, `resolving`), the last
   line is `block drop` instead, so a Wi‑Fi blip at a trusted place does not reset open connections.
+- With `noNetwork` the helper also reports cards that are up without an IPv4 router
+  (`GuardStatus.unusable`: an address but no router, or an IPv6 router only), once they have stayed
+  so for 10 s (`UnusableLinks`). The lock does not use it; the app says "Wi‑Fi has no router" or
+  "IPv6-only network" instead of "No network".
 - Everything else, **IPv6 included**, is refused. `block return` makes apps fail fast instead of
   hanging.
 - Every input is validated again before it reaches pfctl (IPv4 only, interface names letters and

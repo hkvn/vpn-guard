@@ -39,6 +39,9 @@ final class Engine {
     /// NAT64 prefixes of the current networks (phone hotspots on IPv6 carriers).
     private var currentNAT64: [String] = []
     private var lastNetworksKey = ""
+    /// Cards that are up without an IPv4 router, with the time each was first seen (shown after 10 s).
+    private var unusable: [UnusableLink] = []
+    private var unusableCheckScheduled = false
     /// Sleep and wake: locked before sleep, routers read again after the wake.
     private var wake = WakeGuard()
     private var powerConnection: io_connect_t = 0
@@ -112,6 +115,7 @@ final class Engine {
         let keys = ["State:/Network/Global/IPv4", "State:/Network/Interface"] as CFArray
         let patterns = [
             "State:/Network/Service/[^/]+/IPv4",
+            "State:/Network/Service/[^/]+/IPv6",
             "State:/Network/Service/[^/]+/DNS",
             "State:/Network/Interface/[^/]+/IPv4",
             "State:/Network/Interface/[^/]+/Link",
@@ -249,6 +253,7 @@ final class Engine {
         currentLinks = links
         currentPrimary = links.count > 1 ? NetworkProbe.primaryLink(links, store: dynamicStore)?.interface : links.first?.interface
         currentNAT64 = NetworkProbe.nat64Prefixes(links, store: dynamicStore)
+        trackUnusable(links: links, now: now)
         let networksKey = links.map { "\($0.interface)|\($0.routerIP)|\($0.routerMAC ?? "")" }.sorted().joined(separator: ",")
         let networksChanged = networksKey != lastNetworksKey
         lastNetworksKey = networksKey
@@ -379,10 +384,25 @@ final class Engine {
         pauseTimer = t
     }
 
+    /// Cards without an IPv4 router, to say what is wrong instead of "No network". A card counts only
+    /// after `UnusableLinks.patience`, so evaluate again when the first one gets there.
+    private func trackUnusable(links: [NetworkLink], now: Date) {
+        let found = NetworkProbe.unusable(store: dynamicStore, links: links)
+        unusable = UnusableLinks.track(found, previous: unusable, now: now, name: InterfaceNames.name(for:))
+        if let wait = UnusableLinks.nextVisible(unusable, now: now), !unusableCheckScheduled {
+            unusableCheckScheduled = true
+            queue.asyncAfter(deadline: .now() + wait + 0.5) { [weak self] in
+                self?.unusableCheckScheduled = false
+                self?.evaluate("network check")
+            }
+        }
+    }
+
     private func publish(_ decision: (mode: GuardMode, reason: GuardReason), links: [NetworkLink], why: String) {
+        let shown = UnusableLinks.visible(unusable, now: Date())
         var next = GuardStatus(mode: decision.mode, reason: decision.reason, links: links, config: config,
                                firewallError: firewallError, helperVersion: VG.version, updatedAt: status.updatedAt,
-                               wg: wgRuntime(), primaryInterface: currentPrimary)
+                               wg: wgRuntime(), primaryInterface: currentPrimary, unusable: shown.isEmpty ? nil : shown)
         if next.firewallError == nil, let applied = appliedMode, applied != decision.mode {
             next.firewallError = "The firewall is not in the wanted state yet."
         }

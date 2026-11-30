@@ -434,6 +434,10 @@ final class AppModel: ObservableObject {
             return StateLook(glyph: .check, tone: .blue, title: "Trusted network",
                              subtitle: "You are at \(trustedNamesHere). Normal internet, no VPN needed.")
         case .noNetwork:
+            if let u = unusableHere {
+                let w = Self.unusableWords(u)
+                return StateLook(glyph: .empty, tone: .gray, title: w.title, subtitle: w.text)
+            }
             return StateLook(glyph: .empty, tone: .gray, title: "No network",
                              subtitle: "Join a network. VPN Guard checks it right away.")
         case .resolving:
@@ -541,6 +545,10 @@ final class AppModel: ObservableObject {
     var networkCards: [NetworkCardInfo] {
         guard let s = status else { return [] }
         if s.links.isEmpty {
+            if let u = unusableHere {
+                return [NetworkCardInfo(id: u.interface, symbol: Self.symbol(for: u), title: u.label,
+                                        detail: Self.unusableDetail(u), trusted: nil, pill: "No internet")]
+            }
             return [NetworkCardInfo(id: "none", symbol: "wifi.slash", title: "No network", detail: "Not connected", trusted: nil)]
         }
         let several = s.links.count > 1
@@ -566,6 +574,72 @@ final class AppModel: ObservableObject {
         if hotspot || label.contains("iphone") || label.contains("ipad") { return "personalhotspot" }
         if label.contains("wi-fi") || label.contains("wi‑fi") || label.contains("wifi") || label.contains("airport") { return "wifi" }
         return "cable.connector.horizontal"
+    }
+
+    static func symbol(for u: UnusableLink) -> String {
+        symbol(for: NetworkLink(interface: u.interface, displayName: u.displayName, routerIP: ""), hotspot: false)
+    }
+
+    /// No network with a router, but a card is up without one (no router, or IPv6 only): say that instead
+    /// of "No network". The helper reports it after 10 s.
+    var unusableHere: UnusableLink? {
+        guard let s = status, s.links.isEmpty else { return nil }
+        return s.unusable?.first
+    }
+
+    /// Title and text for a card without an IPv4 router (popover, Settings, protection test).
+    static func unusableWords(_ u: UnusableLink) -> (title: String, text: String) {
+        let name = u.label
+        let wifi = symbol(for: u) == "wifi"
+        switch u.kind {
+        case .noRouter:
+            return ("\(name) has no router",
+                    "\(name) is \(wifi ? "joined" : "connected"), but it has no router, so nothing can reach the internet. "
+                    + (wifi ? "Join it again or try another network." : "Connect it again or try another network."))
+        case .ipv6Only:
+            return ("IPv6-only network",
+                    "This \(name) has only IPv6. VPN Guard needs IPv4 to protect you, so it stays blocked. Try another network.")
+        }
+    }
+
+    static func unusableDetail(_ u: UnusableLink) -> String {
+        switch u.kind {
+        // Short: the card's second line has room for about 20 characters next to the pill.
+        case .noRouter:
+            guard let a = u.address, !u.isSelfAssigned else { return "Self-assigned IP" }
+            return "\(a) · no router"
+        case .ipv6Only:
+            return "IPv6 only, no IPv4"
+        }
+    }
+
+    /// What Network Quality says when there is nothing to measure here (badge, title, text).
+    var qualityGap: (badge: String, title: String, text: String) {
+        if !helperReady {
+            if helperState == .checking || helperState == .ready {
+                return ("Checking", "Checking…", "Talking to the VPN Guard helper.")
+            }
+            return ("No helper", "Helper not running",
+                    "Network quality needs the VPN Guard helper. Open VPN Guard in the menu bar to set it up.")
+        }
+        if let u = unusableHere {
+            switch u.kind {
+            case .noRouter:
+                let wifi = Self.symbol(for: u) == "wifi"
+                return ("No router", "\(u.label) has no router",
+                        "\(u.label) is \(wifi ? "joined" : "connected"), but it has no router, so there is nothing to measure.")
+            case .ipv6Only:
+                return ("IPv6 only", "IPv6-only network",
+                        "VPN Guard needs IPv4, so this network stays blocked. There is nothing to measure.")
+            }
+        }
+        return ("No network", "Not on a network", "Connect to Wi-Fi or a cable to measure.")
+    }
+
+    static func openNetworkSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     static func symbol(forTrustedName name: String) -> String {
@@ -966,6 +1040,9 @@ final class AppModel: ObservableObject {
     // MARK: - Network quality
 
     /// Is a VPN needed here right now (untrusted network, protection on)?
+    /// The helper sees no network with a router (Wi-Fi gone, cable out, asleep).
+    private var noNetworkNow: Bool { status?.links.isEmpty ?? false }
+
     var vpnNeededNow: Bool {
         guard let s = status else { return false }
         return AutoVPN.wantsVPN(mode: s.mode, reason: s.reason, resolvingFor: resolvingSince.map { Self.awake - $0 } ?? 0,
@@ -1111,6 +1188,8 @@ final class AppModel: ObservableObject {
             // Failed to connect: the server may have a new IP (home DDNS). No dialog, background.
             client.send(.lookUpServers) { _ in }
             guard !stoppedByUs, !userStoppedVPN, comparingVPNID == nil, let v = activeVPN, v.engine == .macOS else { return }
+            // The network went away under the attempt: not the VPN's fault (readFailure checks again).
+            guard !noNetworkNow else { return }
             failedTries += 1
             readFailure(of: v, since: attemptStarted)
         default:
@@ -1131,8 +1210,9 @@ final class AppModel: ObservableObject {
         let isPPP = AutoVPN.isPPP(kind: v.kind)
         let fallback = (isPPP ? vpn.lastCause.flatMap(VPNFailure.from(pppLastCause:)) : nil) ?? .unknown
         readingFailure = true
-        // A moment for macOS to finish writing the log.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.3) {
+        // A moment for macOS to finish writing the log, and for the helper to say if the network went
+        // away (the VPN may report the failure before the helper reports the lost network).
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
             var failure = fallback
             if isPPP, let text = Self.tail(ofFile: "/var/log/ppp.log", bytes: 64_000),
                let found = PPPLog.lastFailure(in: text, server: server, since: since) {
@@ -1141,7 +1221,10 @@ final class AppModel: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.readingFailure = false
-                if !(self.activeVPNID == id && self.vpnState == .connected) {
+                if self.noNetworkNow {
+                    // Lost the network, not a failed try.
+                    self.failedTries = max(0, self.failedTries - 1)
+                } else if !(self.activeVPNID == id && self.vpnState == .connected) {
                     self.vpnProblems[id] = VPNProblem(failure: failure, at: Date())
                     self.quality.noteFailure(vpn: v.name, network: self.qualityContext?.network, reason: failure.label)
                 }
@@ -1159,9 +1242,10 @@ final class AppModel: ObservableObject {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// WireGuard has no "failed" event: connecting for too long counts as failed.
+    /// WireGuard has no "failed" event: connecting for too long counts as failed. Not while there is no
+    /// network: the server cannot answer then, and that is not the VPN's fault.
     private func noteWireGuard() {
-        guard comparingVPNID == nil, let v = activeVPN, v.engine == .wireGuard else {
+        guard comparingVPNID == nil, let v = activeVPN, v.engine == .wireGuard, !noNetworkNow else {
             wgConnectingSince = nil
             return
         }
@@ -1247,7 +1331,9 @@ final class AppModel: ObservableObject {
             blockedSince = nil
         }
         if situation == .quiet {
-            lastNotice = nil
+            // No network for a moment (a Wi-Fi blip) is not a new place: keep what was said, so
+            // "Internet blocked" does not come again after every blip. A new place forgets it (autoVPNStep).
+            if !noNetworkNow { lastNotice = nil }
             return
         }
         // Wait for the reason, so the notification can say it.
@@ -1576,6 +1662,8 @@ final class AppModel: ObservableObject {
         case protected, wireguard, trusted, connecting, blocked, paused, off, setup, mixed, mixedPhone, officeTwo, partial
         /// The chosen VPN was refused; and the same with a backup VPN connected instead.
         case failed, backup
+        /// No network with a router: none at all, Wi-Fi without a router, an IPv6-only network.
+        case noNetwork, noRouter, ipv6Only
     }
 
     init(preview: PreviewScenario) {
@@ -1613,6 +1701,7 @@ final class AppModel: ObservableObject {
         var mode = GuardMode.locked
         var reason = GuardReason.untrusted
         var links = [hotspot]
+        var unusable: [UnusableLink]?
         switch preview {
         case .protected:
             macVPNState = .connected
@@ -1655,6 +1744,15 @@ final class AppModel: ObservableObject {
             reason = .mixed; links = [officeLink, iPhoneUSB]; primary = "en7"
             macVPNState = .connected
             macConnectedSince = Date(timeIntervalSinceNow: -3 * 60)
+        case .noNetwork, .noRouter, .ipv6Only:
+            reason = .noNetwork; links = []; macVPNState = .disconnected
+            if preview == .noRouter {
+                unusable = [UnusableLink(interface: "en0", displayName: "Wi-Fi", kind: .noRouter, address: "169.254.12.7",
+                                         since: Date(timeIntervalSinceNow: -30))]
+            } else if preview == .ipv6Only {
+                unusable = [UnusableLink(interface: "en0", displayName: "Wi-Fi", kind: .ipv6Only, address: "fe80::1",
+                                         since: Date(timeIntervalSinceNow: -30))]
+            }
         }
         var wgRuntime: WireGuardRuntime?
         if preview == .partial {
@@ -1686,7 +1784,7 @@ final class AppModel: ObservableObject {
             helperState = .ready
             status = GuardStatus(mode: mode, reason: reason, links: links, config: config, firewallError: nil,
                                  helperVersion: VG.version, updatedAt: Date(), wg: wgRuntime,
-                                 primaryInterface: primary ?? links.first?.interface)
+                                 primaryInterface: primary ?? links.first?.interface, unusable: unusable)
         }
     }
 }
